@@ -132,7 +132,16 @@ const cleanRecordatorioNota = (notas) => {
   if (!notas) return '';
   return notas
     .split('\n')
-    .filter(line => !line.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').includes('ya mande recordatorio'))
+    .filter(line => {
+      const norm = line.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+      if (!norm) return false;
+      // Eliminar notas de recordatorios o mensajes enviados (WhatsApp, correo, mensaje)
+      if (norm.includes('recordatorio')) return false;
+      if (norm.includes('what') && (norm.includes('mensaje') || norm.includes('envia') || norm.includes('envio') || norm.includes('mande') || norm.includes('se manda'))) return false;
+      if (norm.includes('mensaje') && (norm.includes('envia') || norm.includes('envio') || norm.includes('mande') || norm.includes('whats') || norm.includes('whatsap'))) return false;
+      if ((norm.includes('correo') || norm.includes('mail')) && (norm.includes('mande') || norm.includes('envie') || norm.includes('se envio') || norm.includes('enviado'))) return false;
+      return true;
+    })
     .join('\n')
     .trim();
 };
@@ -149,6 +158,25 @@ function useEscapeKey(onClose) {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onClose]);
+}
+
+// Hook para limpiar búsqueda y salir con la tecla Esc
+function useEscapeSearch(search, setSearch) {
+  useEffect(() => {
+    if (!search) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        if (!document.querySelector('.modal-overlay')) {
+          setSearch('');
+          if (document.activeElement && typeof document.activeElement.blur === 'function') {
+            document.activeElement.blur();
+          }
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [search, setSearch]);
 }
 
 // ─── Datos de muestra ─────────────────────────────────────────
@@ -514,6 +542,7 @@ function RenewConfirmModal({ policy, onConfirm, onClose }) {
 function ArchivedPoliciesPage({ policies, allActivePolicies = [], onOpenPolicyNum }) {
   const [summaryPolicy, setSummaryPolicy] = useState(null);
   const [search, setSearch] = useState('');
+  useEscapeSearch(search, setSearch);
 
   const filtered = useMemo(() => {
     const list = policies || [];
@@ -560,7 +589,8 @@ function ArchivedPoliciesPage({ policies, allActivePolicies = [], onOpenPolicyNu
                 className="input input-search" 
                 value={search} 
                 onChange={e => setSearch(e.target.value)} 
-                placeholder="Buscar por póliza, nombre o serie..." 
+                onKeyDown={e => { if (e.key === 'Escape') { setSearch(''); e.target.blur(); } }}
+                placeholder="Buscar por póliza, nombre o serie... (Esc)" 
               />
             </div>
             {search && (
@@ -655,14 +685,35 @@ function DateCell({ dateStr, estatus, periodoGracia, renewalDateStr }) {
     const daysToRenewal = renewalDateStr ? daysUntil(renewalDateStr) : null;
     const renewalSoon = daysToRenewal !== null && daysToRenewal <= 15;
     return (
-      <div style={{display:'flex', flexDirection:'column', gap: 1}}>
-        <span className="date-normal" style={{color: 'var(--text-primary)'}}>{formatDate(dateStr)}</span>
-        <span style={{fontSize:10, color:'var(--accent-blue-light)'}}>Último pago</span>
-        {renewalDate && (
-          <span style={{fontSize:10, color: renewalSoon ? '#f472b6' : 'var(--text-muted)', fontWeight: renewalSoon ? 700 : 400, marginTop: 1}}>
-            🔄 Renueva: {renewalDate}{renewalSoon && daysToRenewal >= 0 ? ` (${daysToRenewal}d)` : renewalSoon ? ' ⚠ vencida' : ''}
-          </span>
+      <div style={{display:'flex', flexDirection:'column', gap: 2}}>
+        {renewalDate ? (
+          <div style={{display:'flex', alignItems:'center', gap: 5, flexWrap:'wrap'}}>
+            <span style={{
+              fontWeight: 700,
+              fontSize: 13,
+              color: renewalSoon ? (daysToRenewal < 0 ? '#ef4444' : '#f43f5e') : 'var(--text-primary)'
+            }}>
+              🔄 {renewalDate}
+            </span>
+            {renewalSoon && (
+              <span className="urgency-chip" style={{
+                background: daysToRenewal < 0 ? 'rgba(239, 68, 68, 0.2)' : 'rgba(244, 63, 94, 0.18)',
+                color: daysToRenewal < 0 ? '#ef4444' : '#f43f5e',
+                fontWeight: 700,
+                fontSize: 10,
+                padding: '1px 5px',
+                borderRadius: 4
+              }}>
+                {daysToRenewal >= 0 ? `${daysToRenewal}d` : '⚠ vencida'}
+              </span>
+            )}
+          </div>
+        ) : (
+          <span className="date-normal" style={{color: 'var(--text-primary)'}}>{formatDate(dateStr)}</span>
         )}
+        <span style={{fontSize: 10, color: 'var(--text-muted)'}}>
+          Último pago: {formatDate(dateStr)}
+        </span>
       </div>
     );
   }
@@ -977,19 +1028,32 @@ function PolicyModal({ policy, onSave, onClose, toast, agentOptions, isCaro = fa
               </div>
             </FieldGroup>
             <div className="form-group full-width">
-              <div style={{display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom: 6}}>
+              <div style={{display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom: 6, flexWrap:'wrap', gap: 6}}>
                 <label className="form-label" style={{margin:0}}>Notas Internas</label>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  style={{fontSize: 11, padding: '2px 8px', color: 'var(--accent-blue)', background: 'rgba(23,113,197,0.1)', border: '1px solid rgba(23,113,197,0.2)', borderRadius: 6}}
-                  onClick={() => {
-                    const texto = 'Ya mande recordatorio';
-                    set('notas', form.notas ? (form.notas.includes(texto) ? form.notas : form.notas + '\n' + texto) : texto);
-                  }}
-                >
-                  📌 + Ya mande recordatorio
-                </button>
+                <div style={{display:'flex', gap:6, flexWrap:'wrap'}}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{fontSize: 11, padding: '2px 8px', color: 'var(--accent-blue)', background: 'rgba(23,113,197,0.1)', border: '1px solid rgba(23,113,197,0.2)', borderRadius: 6}}
+                    onClick={() => {
+                      const texto = 'Ya mande recordatorio';
+                      set('notas', form.notas ? (form.notas.includes(texto) ? form.notas : form.notas + '\n' + texto) : texto);
+                    }}
+                  >
+                    ✉️ + Ya mandé recordatorio
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{fontSize: 11, padding: '2px 8px', color: '#10b981', background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.2)', borderRadius: 6}}
+                    onClick={() => {
+                      const texto = '*Se envía mensaje por WhatsApp';
+                      set('notas', form.notas ? (form.notas.includes(texto) ? form.notas : form.notas + '\n' + texto) : texto);
+                    }}
+                  >
+                    💬 + WhatsApp enviado
+                  </button>
+                </div>
               </div>
               <textarea className="input" rows={3} value={form.notas}
                 onChange={e => set('notas', e.target.value)}
@@ -1544,6 +1608,10 @@ function PoliciesTable({ policies, onEdit, onDelete, onMarkPaid, onWhatsApp, onE
         av = getRamoStr(a);
         bv = getRamoStr(b);
       }
+      if (sort.key === 'fechaPago') {
+        if (a?.estatus === 'LIQUIDADO') av = getRenewalDate(a) || av;
+        if (b?.estatus === 'LIQUIDADO') bv = getRenewalDate(b) || bv;
+      }
       if (sort.key === 'monto') { av = Number(av); bv = Number(bv); }
       if (typeof av === 'string') av = av.toLowerCase();
       if (typeof bv === 'string') bv = bv.toLowerCase();
@@ -1666,6 +1734,7 @@ function PoliciesTable({ policies, onEdit, onDelete, onMarkPaid, onWhatsApp, onE
 function DashboardPage({ policies, onMarkPaid, onWhatsApp, onEmail, onEdit, onDelete, onRenew }) {
   const [filterEstatus, setFilterEstatus] = useState('TODOS');
   const [search, setSearch] = useState('');
+  useEscapeSearch(search, setSearch);
 
   const globalSearchResults = useMemo(() => {
     if (!search.trim()) return [];
@@ -1723,16 +1792,17 @@ function DashboardPage({ policies, onMarkPaid, onWhatsApp, onEmail, onEdit, onDe
             type="text"
             className="input input-search"
             style={{width: '100%', height: 44, fontSize: 14, borderRadius: 'var(--radius-md)', background: 'var(--bg-input)', paddingRight: search ? 36 : 12}}
-            placeholder="Buscador Global: cliente, número de póliza, aseguradora, vehículo..."
+            placeholder="Buscador Global: cliente, número de póliza, aseguradora, vehículo... (Esc para salir)"
             value={search}
             onChange={e => setSearch(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Escape') { setSearch(''); e.target.blur(); } }}
           />
           {search && (
             <button
               type="button"
               onClick={() => setSearch('')}
               style={{position: 'absolute', right: 12, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', fontSize: 15, color: 'var(--text-muted)'}}
-              title="Limpiar búsqueda"
+              title="Limpiar búsqueda (Esc)"
             >✕</button>
           )}
         </div>
@@ -1744,7 +1814,7 @@ function DashboardPage({ policies, onMarkPaid, onWhatsApp, onEmail, onEdit, onDe
             <span className="card-title" style={{color: 'var(--accent-blue)'}}>
               🔍 Resultados de Búsqueda Global ({globalSearchResults.length})
             </span>
-            <button className="btn btn-ghost btn-sm" onClick={() => setSearch('')}>↩ Limpiar Búsqueda</button>
+            <button className="btn btn-ghost btn-sm" onClick={() => setSearch('')}>↩ Limpiar Búsqueda (Esc)</button>
           </div>
           {globalSearchResults.length > 0 ? (
             <PoliciesTable
@@ -1889,6 +1959,7 @@ function PoliciesPage({ policies, onEdit, onDelete, onMarkPaid, onWhatsApp, onEm
   const [selectedImg, setSelectedImg] = useState(null);
 
   const [search, setSearch] = useState('');
+  useEscapeSearch(search, setSearch);
   const [filterPertenece, setFilterPertenece] = useState('TODOS');
   const [filterAgente, setFilterAgente] = useState('TODOS');
   const [filterEstatus, setFilterEstatus] = useState(defaultEstatus);
@@ -2012,7 +2083,8 @@ function PoliciesPage({ policies, onEdit, onDelete, onMarkPaid, onWhatsApp, onEm
                 <Icons.Search />
                 <input className="input input-search" value={search}
                   onChange={e => setSearch(e.target.value)}
-                  placeholder="Buscar cliente, póliza, serie..." />
+                  onKeyDown={e => { if (e.key === 'Escape') { setSearch(''); e.target.blur(); } }}
+                  placeholder="Buscar cliente, póliza, serie... (Esc)" />
               </div>
             </div>
             <div className="filter-group">
@@ -2242,6 +2314,7 @@ function CaroPoliciesPage({ policies, onSave, onDelete, onMarkPaid, onWhatsApp, 
   useEscapeKey(deleteConfirm ? () => setDeleteConfirm(null) : null);
 
   const [search, setSearch] = useState('');
+  useEscapeSearch(search, setSearch);
   const [filterPertenece, setFilterPertenece] = useState('TODOS');
   const [filterAgente, setFilterAgente] = useState('TODOS');
   const [filterEstatus, setFilterEstatus] = useState('TODOS');
@@ -2361,7 +2434,8 @@ function CaroPoliciesPage({ policies, onSave, onDelete, onMarkPaid, onWhatsApp, 
                 <Icons.Search />
                 <input className="input input-search" value={search}
                   onChange={e => setSearch(e.target.value)}
-                  placeholder="Buscar cliente, póliza, serie..." />
+                  onKeyDown={e => { if (e.key === 'Escape') { setSearch(''); e.target.blur(); } }}
+                  placeholder="Buscar cliente, póliza, serie... (Esc)" />
               </div>
             </div>
             <div className="filter-group">
@@ -2549,6 +2623,7 @@ function GmmPoliciesPage({ policies, onSave, onDelete, onMarkPaid, onWhatsApp, o
   useEscapeKey(deleteConfirm ? () => setDeleteConfirm(null) : null);
 
   const [search, setSearch] = useState('');
+  useEscapeSearch(search, setSearch);
   const [filterPertenece, setFilterPertenece] = useState('TODOS');
   const [filterAgente, setFilterAgente] = useState('TODOS');
   const [filterEstatus, setFilterEstatus] = useState('TODOS');
@@ -2668,7 +2743,8 @@ function GmmPoliciesPage({ policies, onSave, onDelete, onMarkPaid, onWhatsApp, o
                 <Icons.Search />
                 <input className="input input-search" value={search}
                   onChange={e => setSearch(e.target.value)}
-                  placeholder="Buscar asegurado, póliza, plan..." />
+                  onKeyDown={e => { if (e.key === 'Escape') { setSearch(''); e.target.blur(); } }}
+                  placeholder="Buscar asegurado, póliza, plan... (Esc)" />
               </div>
             </div>
             <div className="filter-group">
@@ -2892,6 +2968,7 @@ function AutosOtrasPoliciesPage({ policies, onSave, onDelete, onMarkPaid, onWhat
   useEscapeKey(deleteConfirm ? () => setDeleteConfirm(null) : null);
 
   const [search, setSearch] = useState('');
+  useEscapeSearch(search, setSearch);
   const [filterPertenece, setFilterPertenece] = useState('TODOS');
   const [filterAgente, setFilterAgente] = useState('TODOS');
   const [filterEstatus, setFilterEstatus] = useState('TODOS');
@@ -3012,7 +3089,8 @@ function AutosOtrasPoliciesPage({ policies, onSave, onDelete, onMarkPaid, onWhat
                 <Icons.Search />
                 <input className="input input-search" value={search}
                   onChange={e => setSearch(e.target.value)}
-                  placeholder="Buscar asegurado, póliza, serie..." />
+                  onKeyDown={e => { if (e.key === 'Escape') { setSearch(''); e.target.blur(); } }}
+                  placeholder="Buscar asegurado, póliza, serie... (Esc)" />
               </div>
             </div>
             <div className="filter-group">
@@ -3252,6 +3330,7 @@ function SectionPoliciesPage({
   useEscapeKey(deleteConfirm ? () => setDeleteConfirm(null) : null);
 
   const [search, setSearch] = useState('');
+  useEscapeSearch(search, setSearch);
   const [filterPertenece, setFilterPertenece] = useState('TODOS');
   const [filterAgente, setFilterAgente] = useState('TODOS');
   const [filterEstatus, setFilterEstatus] = useState('TODOS');
@@ -3371,7 +3450,8 @@ function SectionPoliciesPage({
                 <Icons.Search />
                 <input className="input input-search" value={search}
                   onChange={e => setSearch(e.target.value)}
-                  placeholder="Buscar cliente, póliza, serie..." />
+                  onKeyDown={e => { if (e.key === 'Escape') { setSearch(''); e.target.blur(); } }}
+                  placeholder="Buscar cliente, póliza, serie... (Esc)" />
               </div>
             </div>
             <div className="filter-group">
