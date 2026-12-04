@@ -1730,6 +1730,190 @@ function PoliciesTable({ policies, onEdit, onDelete, onMarkPaid, onWhatsApp, onE
   );
 }
 
+const getOverdueDays = (p) => {
+  const d = daysUntil(p.fechaPago);
+  if (d !== null && d < 0) return Math.abs(d);
+  const validGracia = (p.periodoGracia && p.periodoGracia >= p.fechaPago) ? p.periodoGracia : null;
+  if (validGracia) {
+    const dg = daysUntil(validGracia);
+    if (dg !== null && dg < 0) return Math.abs(dg);
+  }
+  return 0;
+};
+
+// ─── Pólizas Vencidas agrupadas cada 15 días (Colapsables) ────
+function ExpiredPoliciesGrouped({
+  policies,
+  onEdit,
+  onDelete,
+  onMarkPaid,
+  onWhatsApp,
+  onEmail,
+  onRenew,
+  compact = true,
+  showSectionTag = true,
+  defaultExpanded = false,
+  onBackToGeneral = null
+}) {
+  const groups = useMemo(() => {
+    const map = {};
+    (policies || []).forEach(p => {
+      const days = getOverdueDays(p);
+      const bucketIdx = days <= 1 ? 0 : Math.floor((days - 1) / 15);
+      if (!map[bucketIdx]) {
+        const start = bucketIdx * 15 + 1;
+        const end = (bucketIdx + 1) * 15;
+        map[bucketIdx] = {
+          idx: bucketIdx,
+          key: `b_${bucketIdx}`,
+          label: `De ${start} a ${end} días de vencido`,
+          start,
+          end,
+          items: [],
+          totalMonto: 0
+        };
+      }
+      map[bucketIdx].items.push(p);
+      map[bucketIdx].totalMonto += Number(getEffectiveMonto(p) || 0);
+    });
+    return Object.values(map).sort((a, b) => a.idx - b.idx);
+  }, [policies]);
+
+  const [openGroups, setOpenGroups] = useState(() => {
+    if (!defaultExpanded) return {};
+    const init = {};
+    groups.forEach(g => { init[g.key] = true; });
+    return init;
+  });
+
+  useEffect(() => {
+    if (defaultExpanded) {
+      setOpenGroups(prev => {
+        const next = { ...prev };
+        groups.forEach(g => { if (next[g.key] === undefined) next[g.key] = true; });
+        return next;
+      });
+    }
+  }, [defaultExpanded, groups]);
+
+  const toggleGroup = (key) => {
+    setOpenGroups(prev => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const allExpanded = groups.length > 0 && groups.every(g => openGroups[g.key]);
+  const toggleAll = () => {
+    if (allExpanded) {
+      setOpenGroups({});
+    } else {
+      const next = {};
+      groups.forEach(g => { next[g.key] = true; });
+      setOpenGroups(next);
+    }
+  };
+
+  if (!policies || policies.length === 0) return null;
+
+  return (
+    <div className="card" style={{border: '1px solid rgba(239, 68, 68, 0.3)', marginTop: 20}}>
+      <div className="card-header" style={{borderBottom: '1px solid rgba(239, 68, 68, 0.2)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8}}>
+        <div style={{display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap'}}>
+          <span className="card-title" style={{color: 'var(--accent-red)'}}>
+            🛑 Pólizas Vencidas — {policies.length} póliza(s) con pago atrasado
+          </span>
+          <span style={{fontSize: 12, color: 'var(--text-muted)'}}>
+            Agrupadas cada 15 días
+          </span>
+        </div>
+        <div style={{display: 'flex', alignItems: 'center', gap: 8}}>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            style={{fontSize: 12, padding: '4px 10px'}}
+            onClick={toggleAll}
+          >
+            {allExpanded ? '▲ Colapsar todo' : '▼ Expandir todo'}
+          </button>
+          {onBackToGeneral && (
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onBackToGeneral}>
+              ↩ Ver Vista General
+            </button>
+          )}
+        </div>
+      </div>
+      <div style={{display: 'flex', flexDirection: 'column', gap: 6, padding: '10px 14px'}}>
+        {groups.map(g => {
+          const isOpen = !!openGroups[g.key];
+          const badgeColor = g.idx === 0 ? '#ea580c' : g.idx === 1 ? '#dc2626' : '#991b1b';
+          const badgeBg = g.idx === 0 ? 'rgba(234, 88, 12, 0.12)' : g.idx === 1 ? 'rgba(220, 38, 38, 0.12)' : 'rgba(153, 27, 27, 0.14)';
+          return (
+            <div key={g.key} style={{border: '1px solid var(--border)', borderRadius: 8, overflow: 'hidden', background: '#ffffff'}}>
+              <button
+                type="button"
+                onClick={() => toggleGroup(g.key)}
+                style={{
+                  width: '100%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '9px 14px',
+                  background: isOpen ? 'rgba(239, 68, 68, 0.04)' : 'var(--bg-primary)',
+                  border: 'none',
+                  borderBottom: isOpen ? '1px solid var(--border)' : 'none',
+                  cursor: 'pointer',
+                  textAlign: 'left',
+                  transition: 'background 0.15s ease',
+                  gap: 8,
+                  flexWrap: 'wrap'
+                }}
+              >
+                <div style={{display: 'flex', alignItems: 'center', gap: 10}}>
+                  <span style={{fontSize: 11, color: 'var(--text-muted)', width: 14, display: 'inline-block'}}>
+                    {isOpen ? '▼' : '▶'}
+                  </span>
+                  <span style={{fontWeight: 700, fontSize: 13, color: 'var(--text-primary)'}}>
+                    {g.label}
+                  </span>
+                  <span style={{
+                    fontSize: 11,
+                    fontWeight: 700,
+                    padding: '2px 8px',
+                    borderRadius: 999,
+                    background: badgeBg,
+                    color: badgeColor
+                  }}>
+                    {g.items.length} {g.items.length === 1 ? 'póliza' : 'pólizas'}
+                  </span>
+                </div>
+                <div style={{display: 'flex', alignItems: 'center', gap: 12}}>
+                  <span style={{fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)'}}>
+                    {formatMoney(g.totalMonto)}
+                  </span>
+                  <span style={{fontSize: 11, color: 'var(--accent-blue)', fontWeight: 600}}>
+                    {isOpen ? 'Ocultar' : 'Ver lista'}
+                  </span>
+                </div>
+              </button>
+              {isOpen && (
+                <PoliciesTable
+                  policies={g.items}
+                  compact={compact}
+                  showSectionTag={showSectionTag}
+                  onEdit={onEdit}
+                  onDelete={onDelete}
+                  onMarkPaid={onMarkPaid}
+                  onWhatsApp={onWhatsApp}
+                  onEmail={onEmail}
+                  onRenew={onRenew}
+                />
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 // ─── Página: Dashboard ────────────────────────────────────────
 function DashboardPage({ policies, onMarkPaid, onWhatsApp, onEmail, onEdit, onDelete, onRenew }) {
   const [filterEstatus, setFilterEstatus] = useState('TODOS');
@@ -1862,7 +2046,31 @@ function DashboardPage({ policies, onMarkPaid, onWhatsApp, onEmail, onEdit, onDe
           </div>
 
           {/* Si hay un filtro seleccionado en el Dashboard, mostrar tabla concentrada filtrada */}
-          {filterEstatus !== 'TODOS' ? (
+          {filterEstatus === 'VENCIDO' ? (
+            filteredByStat.length > 0 ? (
+              <ExpiredPoliciesGrouped
+                policies={filteredByStat}
+                compact={true}
+                showSectionTag={true}
+                defaultExpanded={true}
+                onBackToGeneral={() => setFilterEstatus('TODOS')}
+                onEdit={onEdit}
+                onDelete={onDelete}
+                onMarkPaid={onMarkPaid}
+                onWhatsApp={onWhatsApp}
+                onEmail={onEmail}
+                onRenew={onRenew}
+              />
+            ) : (
+              <div className="card" style={{marginTop: 20}}>
+                <div className="card-header">
+                  <span className="card-title">📋 Pólizas Concentradas — Estatus: VENCIDO (0)</span>
+                  <button className="btn btn-ghost btn-sm" onClick={() => setFilterEstatus('TODOS')}>↩ Ver Vista General</button>
+                </div>
+                <PoliciesTable policies={[]} compact={true} showSectionTag={true} />
+              </div>
+            )
+          ) : filterEstatus !== 'TODOS' ? (
             <div className="card" style={{marginTop: 20}}>
               <div className="card-header">
                 <span className="card-title">📋 Pólizas Concentradas — Estatus: {filterEstatus} ({filteredByStat.length})</span>
@@ -1882,24 +2090,20 @@ function DashboardPage({ policies, onMarkPaid, onWhatsApp, onEmail, onEdit, onDe
             </div>
           ) : (
             <>
-              {/* Vencidas */}
+              {/* Vencidas agrupadas cada 15 días */}
               {vencidas.length > 0 && (
-                <div className="card" style={{border: '1px solid rgba(239, 68, 68, 0.3)', marginTop: 20}}>
-                  <div className="card-header" style={{borderBottom: '1px solid rgba(239, 68, 68, 0.2)'}}>
-                    <span className="card-title" style={{color: 'var(--accent-red)'}}>🛑 Pólizas Vencidas — {vencidas.length} póliza(s) con pago atrasado</span>
-                    <span style={{fontSize:12, color:'var(--text-muted)'}}>Contacta de inmediato a estos asegurados</span>
-                  </div>
-                  <PoliciesTable
-                    policies={vencidas}
-                    compact={true}
-                    showSectionTag={true}
-                    onEdit={onEdit}
-                    onDelete={onDelete}
-                    onMarkPaid={onMarkPaid}
-                    onWhatsApp={onWhatsApp}
-                    onEmail={onEmail}
-                  />
-                </div>
+                <ExpiredPoliciesGrouped
+                  policies={vencidas}
+                  compact={true}
+                  showSectionTag={true}
+                  defaultExpanded={false}
+                  onEdit={onEdit}
+                  onDelete={onDelete}
+                  onMarkPaid={onMarkPaid}
+                  onWhatsApp={onWhatsApp}
+                  onEmail={onEmail}
+                  onRenew={onRenew}
+                />
               )}
 
               {/* Próximas a vencer */}
